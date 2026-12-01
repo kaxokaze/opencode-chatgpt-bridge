@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import process from "node:process";
 import dotenv from "dotenv";
 import type { BridgeConfig } from "../types.js";
@@ -12,21 +12,13 @@ function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {};
   for (let i = 0; i < argv.length; i += 1) {
     const raw = argv[i];
-    if (!raw) continue;
-    if (!raw.startsWith("--")) continue;
+    if (!raw || !raw.startsWith("--")) continue;
     const withoutPrefix = raw.slice(2);
     const eq = withoutPrefix.indexOf("=");
-    if (eq >= 0) {
-      args[withoutPrefix.slice(0, eq)] = withoutPrefix.slice(eq + 1);
-      continue;
-    }
+    if (eq >= 0) { args[withoutPrefix.slice(0, eq)] = withoutPrefix.slice(eq + 1); continue; }
     const next = argv[i + 1];
-    if (next && !next.startsWith("--")) {
-      args[withoutPrefix] = next;
-      i += 1;
-    } else {
-      args[withoutPrefix] = true;
-    }
+    if (next && !next.startsWith("--")) { args[withoutPrefix] = next; i += 1; }
+    else args[withoutPrefix] = true;
   }
   return args;
 }
@@ -35,8 +27,7 @@ function pick(args: CliArgs, key: string, envKey: string, fallback?: string): st
   const arg = args[key];
   if (typeof arg === "string" && arg.length > 0) return arg;
   const env = process.env[envKey];
-  if (env && env.length > 0) return env;
-  return fallback;
+  return env && env.length > 0 ? env : fallback;
 }
 
 function pickBoolean(args: CliArgs, key: string, envKey: string, fallback: boolean): boolean {
@@ -50,35 +41,37 @@ function pickBoolean(args: CliArgs, key: string, envKey: string, fallback: boole
 function pickNumber(args: CliArgs, key: string, envKey: string, fallback: number): number {
   const value = pick(args, key, envKey, String(fallback));
   const parsed = Number.parseInt(value ?? "", 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new Error(`${key}/${envKey} must be a positive integer`);
-  }
+  if (!Number.isFinite(parsed) || parsed <= 0) throw new Error(`${key}/${envKey} must be a positive integer`);
   return parsed;
 }
 
 function parseList(value: string | undefined, fallback: string[]): string[] {
- const raw = value?.trim();
- const items = raw ? raw.split(",") : fallback;
- return [...new Set(items.map((item) => item.trim()).filter(Boolean))];
+  const raw = value?.trim();
+  const items = raw ? raw.split(",") : fallback;
+  return [...new Set(items.map((item) => item.trim()).filter(Boolean))];
 }
 
-function parseAllowedRoots(value?: string): string[] {
+export function splitAllowedRoots(value?: string): string[] {
   const raw = value?.trim();
-  const roots = raw ? raw.split(":") : [process.cwd()];
-  return [...new Set(roots.map((root) => resolve(root)).filter(Boolean))];
+  if (!raw) return [process.cwd()];
+  // Windows drive letters contain ":"; path.delimiter is ";" on Windows.
+  return [...new Set(raw.split(delimiter).map((root) => resolve(root)).filter(Boolean))];
+}
+
+function defaultTunnel(): BridgeConfig["tunnel"] {
+  return process.platform === "win32" ? "cloudflare" : "tailscale";
 }
 
 export function loadConfig(argv = process.argv.slice(2)): BridgeConfig {
   const args = parseArgs(argv);
-  const allowedRoots = parseAllowedRoots(pick(args, "allowed-roots", "OPENCODE_BRIDGE_ALLOWED_ROOTS"));
-  const tunnelRaw = pick(args, "tunnel", "OPENCODE_BRIDGE_TUNNEL", "none")?.toLowerCase();
+  const allowedRoots = splitAllowedRoots(pick(args, "allowed-roots", "OPENCODE_BRIDGE_ALLOWED_ROOTS"));
+  const tunnelRaw = pick(args, "tunnel", "OPENCODE_BRIDGE_TUNNEL", defaultTunnel())?.toLowerCase();
   const tunnel = tunnelRaw === "cloudflare" ? "cloudflare" : tunnelRaw === "tailscale" ? "tailscale" : "none";
-
   return {
     host: pick(args, "host", "OPENCODE_BRIDGE_HOST", "127.0.0.1") ?? "127.0.0.1",
     port: pickNumber(args, "port", "OPENCODE_BRIDGE_PORT", 8787),
     autoPort: pickBoolean(args, "auto-port", "OPENCODE_BRIDGE_AUTO_PORT", true),
- allowedHosts: parseList(pick(args, "allowed-hosts", "OPENCODE_BRIDGE_ALLOWED_HOSTS"), ["127.0.0.1", "localhost", "hashimotoyugamac-mini.tailf9f6e3.ts.net"]),
+    allowedHosts: parseList(pick(args, "allowed-hosts", "OPENCODE_BRIDGE_ALLOWED_HOSTS"), ["127.0.0.1", "localhost"]),
     allowedRoots,
     bridgeToken: pick(args, "token", "OPENCODE_BRIDGE_TOKEN"),
     opencodeBaseUrl: pick(args, "opencode-url", "OPENCODE_BASE_URL"),
@@ -90,7 +83,7 @@ export function loadConfig(argv = process.argv.slice(2)): BridgeConfig {
     stateDir: resolve(pick(args, "state-dir", "OPENCODE_BRIDGE_STATE_DIR", join(homedir(), ".opencode-chatgpt-bridge")) ?? join(homedir(), ".opencode-chatgpt-bridge")),
     tunnel,
     cloudflaredBin: pick(args, "cloudflared-bin", "CLOUDFLARED_BIN", "cloudflared") ?? "cloudflared",
- tailscaleBin: pick(args, "tailscale-bin", "TAILSCALE_BIN", "/Applications/Tailscale.app/Contents/MacOS/Tailscale") ?? "tailscale"
+    tailscaleBin: pick(args, "tailscale-bin", "TAILSCALE_BIN", "tailscale") ?? "tailscale"
   };
 }
 
