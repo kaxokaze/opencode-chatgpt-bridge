@@ -17,6 +17,7 @@ describe("initEnv", () => {
     expect(content).toContain("OPENCODE_BRIDGE_TOKEN=");
     expect(content).toContain(`OPENCODE_BRIDGE_TUNNEL=${process.platform === "win32" ? "cloudflare" : "tailscale"}`);
     expect(content).toContain(dir);
-    expect(mode).toBe(0o600);
+    // Windows does not support POSIX file permission bits in the same way.
+    if (process.platform !== "win32") expect(mode).toBe(0o600);
   });
 });
